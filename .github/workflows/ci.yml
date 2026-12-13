@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # ruby-version を省略すると .tool-versions の Ruby を使う
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true # bundle install を実行し、インストールした gem をキャッシュする
+      - run: bundle exec rake
