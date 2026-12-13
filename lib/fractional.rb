@@ -6,7 +6,11 @@ class Fractional
   # 循環小数の表記: [符号] 整数部 [. 小数部 [{循環部}]]
   #   例: "12", "-0.5", "+0.1{6}", ".5"
   FORMAT = /\A(?<sign>[+-]?)(?<int>\d*)(?:\.(?<fix>\d*)(?:\{(?<rep>\d*)\})?)?\z/
-  private_constant :FORMAT
+
+  # 数字の文字 '0'〜'9' と、値 0〜9 のバイトを String#tr で相互に変換するための範囲
+  DIGIT_CHARS = '0-9'
+  DIGIT_BYTES = "\x00-\x09"
+  private_constant :FORMAT, :DIGIT_CHARS, :DIGIT_BYTES
 
   attr_reader :sign, :fix_num, :repeat_num, :rational
 
@@ -25,8 +29,8 @@ class Fractional
   def to_s
     int, *fraction = @fix_num
     str = "#{'-' if @sign.negative?}#{int}"
-    str += ".#{fraction.join}" unless fraction.empty? && @repeat_num.empty?
-    str += "{#{@repeat_num.join}}" unless @repeat_num.empty?
+    str += ".#{digits_to_s(fraction)}" unless fraction.empty? && @repeat_num.empty?
+    str += "{#{digits_to_s(@repeat_num)}}" unless @repeat_num.empty?
     str
   end
 
@@ -66,21 +70,81 @@ class Fractional
   #       1/7 => [1, [0], [1, 4, 2, 8, 5, 7]]
   def expand(rational)
     sign = rational.negative? ? -1 : 1
-    digits, start = long_division(rational.numerator.abs, rational.denominator)
-    [sign, digits[0...start].freeze, digits[start..].freeze]
+    int, rem = rational.numerator.abs.divmod(rational.denominator)
+    fix, rep = fraction_digits(rem, rational.denominator)
+    [sign, [int, *fix].freeze, rep.freeze]
   end
 
-  # 筆算で numerator / denominator を割り、[整数部と小数の各桁, 循環が始まる位置] を返す。
-  #   割り切れるときは、循環が始まる位置として桁数 (末尾) を返す。
-  def long_division(numerator, denominator)
-    quotient, rem = numerator.divmod(denominator)
-    digits = [quotient]
-    seen = {} # 余り => その余りから求める桁の位置
-    until rem.zero? || seen.key?(rem)
-      seen[rem] = digits.size
-      quotient, rem = (rem * 10).divmod(denominator)
-      digits << quotient
+  # 既約分数 rem / den (0 <= rem < den) の小数部を [循環しない桁, 循環する桁] で返す。
+  #   den = 2^a * 5^b * rest (rest は 10 と互いに素) とすると、
+  #   循環しない桁数は max(a, b)、循環節の長さは 10^L ≡ 1 (mod rest) となる最小の L。
+  #   どちらも 1 桁ずつ筆算せず、多倍長整数の割り算でまとめて求める。
+  def fraction_digits(rem, den)
+    pre, rest = split_twos_and_fives(den)
+    head, rem = (rem * (10**pre)).divmod(den)
+    fix = int_to_digits(head, pre)
+    return [fix, []] if rem.zero?
+
+    # 残りの rem / den は長さ len の純循環小数で、循環節 = rem * (10^len - 1) / den
+    len = period_length(rest)
+    [fix, int_to_digits(rem * ((10**len) - 1) / den, len)]
+  end
+
+  # den = 2^a * 5^b * rest と分解し、[max(a, b), rest] を返す。
+  def split_twos_and_fives(den)
+    twos = (den & -den).bit_length - 1 # 2 進数の末尾に並ぶ 0 の数
+    rest = den >> twos
+    fives = 0
+    while (rest % 5).zero?
+      rest /= 5
+      fives += 1
     end
-    [digits, seen.fetch(rem, digits.size)]
+    [[twos, fives].max, rest]
+  end
+
+  # 10^L ≡ 1 (mod modulus) となる最小の L (10 の位数) を返す。modulus は 10 と互いに素な 2 以上の整数。
+  #   L の大きさは事前に分からないので、探す範囲を広げながら period_length_within を呼ぶ。
+  def period_length(modulus)
+    step = 16
+    step *= 4 until (len = period_length_within(modulus, step))
+    len
+  end
+
+  # L <= step * (step + 1) の範囲で 10 の位数 L を Baby-step Giant-step 法で探す。見つからなければ nil。
+  #   L の平方根に比例する手数で済む。
+  def period_length_within(modulus, step)
+    baby = {} # 10^j mod modulus => j (0 <= j < step)
+    power = 1
+    step.times do |j|
+      baby[power] = j
+      power = power * 10 % modulus
+      return j + 1 if power == 1
+    end
+    giant_steps(baby, power, modulus, step)
+  end
+
+  # stride = 10^step mod modulus として、10^(i * step) ≡ 10^j となる最初の i を探し、
+  # L = i * step - j を返す (i <= step)。見つからなければ nil。
+  def giant_steps(baby, stride, modulus, step)
+    giant = stride
+    1.upto(step) do |i|
+      j = baby[giant]
+      return (i * step) - j if j
+
+      giant = giant * stride % modulus
+    end
+    nil
+  end
+
+  # 0 <= num < 10^width の num を、先頭を 0 で埋めた width 桁の数字の配列にする。
+  def int_to_digits(num, width)
+    return [] if width.zero?
+
+    num.to_s.rjust(width, '0').tr(DIGIT_CHARS, DIGIT_BYTES).bytes
+  end
+
+  # 数字の配列を文字列にする (例: [1, 4, 2] => "142")。
+  def digits_to_s(digits)
+    digits.pack('C*').tr(DIGIT_BYTES, DIGIT_CHARS)
   end
 end

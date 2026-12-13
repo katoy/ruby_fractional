@@ -66,6 +66,47 @@ RSpec.describe Fractional do
     expect(described_class.constants).to be_empty
   end
 
+  describe '素朴な筆算との答え合わせ' do
+    # 既約分数 num / den (num >= 0) を 1 桁ずつ筆算し、[循環しない部分, 循環する部分] を返す (高速化する前の方法)。
+    def naive_expansion(num, den)
+      int, rem = num.divmod(den)
+      digits = []
+      seen = {} # 余り => その余りから求める桁の位置
+      until rem.zero? || seen.key?(rem)
+        seen[rem] = digits.size
+        digit, rem = (rem * 10).divmod(den)
+        digits << digit
+      end
+      start = seen.fetch(rem, digits.size)
+      [[int, *digits[0...start]], digits[start..]]
+    end
+
+    # 素朴な筆算と結果が食い違う [分子, 分母] を返す。
+    def mismatches(pairs)
+      pairs.reject do |num, den|
+        f = described_class.new(num, den)
+        r = Rational(num, den)
+        [f.fix_num, f.repeat_num] == naive_expansion(r.numerator.abs, r.denominator)
+      end
+    end
+
+    it '分母が 200 以下のすべての分数で一致する' do
+      pairs = (1..200).flat_map { |den| ((-2 * den)..(2 * den)).map { |num| [num, den] } }
+      expect(mismatches(pairs)).to be_empty
+    end
+
+    it '2 や 5 を多く含む分母や巨大な分母でも一致する' do
+      pairs = [[1, (2**64) * 3], [1, (5**50) * 7], [3, (2**10) * (5**20) * 13], [10**400, (10**400) + 1]]
+      expect(mismatches(pairs)).to be_empty
+    end
+  end
+
+  it '循環節が 16 万桁を超える分数も往復変換できる', :aggregate_failures do
+    f = described_class.new(1, 1_000_003)
+    expect(f.repeat_num.size).to eq(166_667)
+    expect(described_class.parse(f.to_s).rational).to eq(Rational(1, 1_000_003))
+  end
+
   describe '.parse' do
     # [文字列, 期待する有理数, 期待する文字列表記]
     [
