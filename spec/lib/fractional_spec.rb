@@ -41,6 +41,29 @@ RSpec.describe Fractional do
         expect { described_class.new(*args) }.to raise_error(ArgumentError)
       end
     end
+
+    it '分母が 0 なら ZeroDivisionError になる' do
+      expect { described_class.new(1, 0) }.to raise_error(ZeroDivisionError)
+    end
+  end
+
+  describe '小数展開の属性' do
+    subject(:fractional) { described_class.new(-25, 12) }
+
+    it '符号、循環しない部分、循環する部分を返す', :aggregate_failures do
+      expect(fractional.sign).to eq(-1)
+      expect(fractional.fix_num).to eq([2, 0, 8])
+      expect(fractional.repeat_num).to eq([3])
+    end
+
+    it '返した配列は書き換えられない', :aggregate_failures do
+      expect { fractional.fix_num << 1 }.to raise_error(FrozenError)
+      expect { fractional.repeat_num << 1 }.to raise_error(FrozenError)
+    end
+  end
+
+  it '内部で使う定数を公開しない' do
+    expect(described_class.constants).to be_empty
   end
 
   describe '.parse' do

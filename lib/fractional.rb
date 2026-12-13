@@ -6,6 +6,7 @@ class Fractional
   # 循環小数の表記: [符号] 整数部 [. 小数部 [{循環部}]]
   #   例: "12", "-0.5", "+0.1{6}", ".5"
   FORMAT = /\A(?<sign>[+-]?)(?<int>\d*)(?:\.(?<fix>\d*)(?:\{(?<rep>\d*)\})?)?\z/
+  private_constant :FORMAT
 
   attr_reader :sign, :fix_num, :repeat_num, :rational
 
@@ -60,12 +61,13 @@ class Fractional
 
   # 有理数 rational の小数展開を [符号, 循環しない部分, 循環する部分] で返す。
   #   循環しない部分の先頭要素は整数部。
+  #   配列は外から書き換えられないよう freeze する。
   #   例: 1/3 => [1, [0], [3]]
   #       1/7 => [1, [0], [1, 4, 2, 8, 5, 7]]
   def expand(rational)
     sign = rational.negative? ? -1 : 1
     digits, start = long_division(rational.numerator.abs, rational.denominator)
-    [sign, digits[0...start], digits[start..]]
+    [sign, digits[0...start].freeze, digits[start..].freeze]
   end
 
   # 筆算で numerator / denominator を割り、[整数部と小数の各桁, 循環が始まる位置] を返す。
